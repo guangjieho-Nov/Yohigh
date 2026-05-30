@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Climate Waterline AR - 淡水實驗場</title>
+    <script src="https://aframe.io/releases/1.3.0/aframe.min.js"></script>
+    <script src="https://raw.githack.com/AR-js-org/AR.js/master/aframe/build/aframe-ar-nft.js"></script>
+    <style>
+        /* 懸浮 UI 控制面板 */
+        #ui-panel {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90%;
+            max-width: 400px;
+            background: rgba(0, 0, 0, 0.85);
+            color: #00ffcc;
+            font-family: monospace;
+            padding: 15px;
+            border-radius: 10px;
+            border: 1px solid #00ffcc;
+            z-index: 9999;
+            box-shadow: 0 0 15px rgba(0,255,204,0.3);
+        }
+        .btn-group {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 10px;
+        }
+        button {
+            background: #222;
+            color: #00ffcc;
+            border: 1px solid #00ffcc;
+            padding: 8px 12px;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+        button:active { background: #00ffcc; color: #000; }
+        .status-text { font-size: 12px; color: #fff; margin-bottom: 5px; }
+    </style>
+</head>
+<body style="margin: 0; overflow: hidden;">
+
+    <div id="ui-panel">
+        <div class="status-text" id="gps-status">GPS 定位中...</div>
+        <div class="status-text" id="elevation-status">當前設定海拔: -- 米</div>
+        <div class="status-text" id="water-status">海平面上升: 1.5 米</div>
+        
+        <div class="btn-group">
+            <button onclick="switchLocation('wharf')">切換: 海關碼頭 (低)</button>
+            <button onclick="switchLocation('fort')">切換: 紅毛城主堡 (高)</button>
+        </div>
+        <div class="btn-group">
+            <button onclick="adjustWater(0.5)">水位 +0.5m</button>
+            <button onclick="adjustWater(-0.5)">水位 -0.5m</button>
+            <button id="crab-btn" onclick="toggleCrabBug()" style="border-color: #ff3366; color: #ff3366;">🦀 啟動螃蟹無限上升 Bug</button>
+        </div>
+    </div>
+
+    <a-scene 
+        vr-mode-ui="enabled: false"
+        embedded
+        arjs="sourceType: webcam; debugUIEnabled: false;">
+        
+        <a-camera gps-camera rotation-reader></a-camera>
+
+        <a-plane 
+            id="water-surface"
+            position="0 -1.5 -10" 
+            rotation="-90 0 0" 
+            width="100" 
+            height="100" 
+            material="color: #0077be; opacity: 0.6; transparent: true; side: double;">
+        </a-plane>
+
+        <a-ring 
+            id="waterline"
+            position="0 -1.5 -5"
+            rotation="-90 0 0"
+            radius-inner="4.9"
+            radius-outer="5"
+            material="color: #ff3366; shader: flat; side: double;">
+        </a-ring>
+        
+    </a-scene>
+
+    <script>
+        // --- 1. 實地環境硬編碼數據庫 ---
+        const locations = {
+            wharf: { name: "淡水海關碼頭 (臨河邊)", base_elevation: 2.0 }, // 體感低海拔
+            fort: { name: "紅毛城主堡 (高地)", base_elevation: 25.0 }     // 體感高地
+        };
+
+        // 初始狀態
+        let currentLoc = 'wharf';
+        let simulatedSeaLevelRise = 1.5; // 預設海平面上升 1.5m
+        let userPhoneHeightFromGround = 1.4; // 預估手持手機距離地面的高度 (公尺)
+        let crabInterval = null;
+
+        // --- 2. 核心氣候高度差演算法 ---
+        function updateARLayers() {
+            const loc = locations[currentLoc];
+            
+            // 目標絕對高度 = 該地地表海拔 + 海平面上升模擬量
+            const targetAbsoluteHeight = loc.base_elevation + simulatedSeaLevelRise;
+            
+            // AR 呈現高度 (相對於鏡頭 0 點) = 目標絕對高度 - (該地地表海拔 + 手機手持高度)
+            // 簡化後即：海平面上升模擬量 - 手持高度
+            // 註：若要精確連動不同點的高度差，當我們在 A 點模擬 B 點的淹水時：
+            // AR高度 = B點絕對高度 - A點當前相機絕對高度
+            
+            const arRenderHeight = targetAbsoluteHeight - (loc.base_elevation + userPhoneHeightFromGround);
+
+            // 更新 3D 水面與刻度線的垂直位置 (Y 軸)
+            const waterSurface = document.getElementById('water-surface');
+            const waterline = document.getElementById('waterline');
+            
+            waterSurface.setAttribute('position', `0 ${arRenderHeight} -10`);
+            waterline.setAttribute('position', `0 ${arRenderHeight} -5`);
+
+            // 更新 UI 顯示
+            document.getElementById('elevation-status').innerText = `目前位置: ${loc.name} (海拔 ${loc.base_elevation}m)`;
+            document.getElementById('water-status').innerText = `海平面上升設定: ${simulatedSeaLevelRise.toFixed(1)}m | AR相對高度: ${arRenderHeight.toFixed(2)}m`;
+        }
+
+        // --- 3. UI 互動功能 ---
+        function switchLocation(locKey) {
+            currentLoc = locKey;
+            updateARLayers();
+        }
+
+        function adjustWater(amount) {
+            simulatedSeaLevelRise += amount;
+            updateARLayers();
+        }
+
+        // 致敬業界趣事的「螃蟹無限上升 Bug」
+        function toggleCrabBug() {
+            const btn = document.getElementById('crab-btn');
+            if (crabInterval) {
+                clearInterval(crabInterval);
+                crabInterval = null;
+                btn.innerText = "🦀 啟動螃蟹無限上升 Bug";
+                btn.style.color = "#ff3366";
+            } else {
+                btn.innerText = "⚠️ 螃蟹暴走中！海水失控上升...";
+                btn.style.color = "#00ffcc";
+                crabInterval = setInterval(() => {
+                    simulatedSeaLevelRise += 0.05; // 每秒上升 5 公分
+                    updateARLayers();
+                }, 1000);
+            }
+        }
+
+        // --- 4. 原生 GPS 數據監聽 (帶到現場後自動比對) ---
+        if (navigator.geolocation) {
+            navigator.geolocation.watchPosition((position) => {
+                const lat = position.coords.latitude;
+                const lon = position.coords.longitude;
+                const alt = position.coords.altitude; // 有些手機會回傳硬體估算的海拔
+                
+                document.getElementById('gps-status').innerText = 
+                    `GPS 座標: ${lat.toFixed(4)}, ${lon.toFixed(4)} | 裝置回傳高度: ${alt ? alt.toFixed(1) + 'm' : '無'}`;
+                
+                // 實地驗證：待會你可以記錄下海關碼頭和紅毛城的精確 lat/lon
+                // 在這裡寫 if (靠近海關碼頭經緯度) { currentLoc = 'wharf'; updateARLayers(); }
+            }, (err) => {
+                document.getElementById('gps-status').innerText = `GPS 讀取失敗: ${err.message}`;
+            }, { enableHighAccuracy: true });
+        }
+
+        // 初始化渲染
+        window.onload = () => {
+            updateARLayers();
+        };
+    </script>
+</body>
+</html>
